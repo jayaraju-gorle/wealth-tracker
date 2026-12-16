@@ -32,6 +32,16 @@ const sanitizeState = (data: any): AppState => {
     type: reclassifyAssetType(a.type, a.name),
     valuationMode: a.valuationMode || 'manual',
   }));
+  const aaConsents = Array.isArray(data.aaConsents)
+    ? data.aaConsents.map((c: any) => ({
+        ...c,
+        fiTypes: Array.isArray(c.fiTypes) ? c.fiTypes : [],
+        linkedAccounts: Array.isArray(c.linkedAccounts) ? c.linkedAccounts : [],
+      }))
+    : [];
+  const aaConfig = data.aaConfig && typeof data.aaConfig === 'object'
+    ? { mode: data.aaConfig.mode === 'LIVE_BACKEND' ? 'LIVE_BACKEND' : 'SANDBOX', ...data.aaConfig }
+    : { mode: 'SANDBOX' as const };
   return {
     ...INITIAL_STATE,
     ...data,
@@ -40,6 +50,8 @@ const sanitizeState = (data: any): AppState => {
     snapshots: data.snapshots || [],
     expenses: Array.isArray(data.expenses) ? data.expenses : [],
     milestones,
+    aaConsents,
+    aaConfig,
     lastUpdated: data.lastUpdated || 0
   };
 };

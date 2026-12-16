@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { Plus, Trash2, TrendingUp, TrendingDown, PieChart as PieChartIcon, Search, RefreshCw, Loader2, Zap, ExternalLink, Eye, EyeOff, FileText, ChevronDown } from 'lucide-react';
+import { Plus, Trash2, TrendingUp, TrendingDown, PieChart as PieChartIcon, Search, RefreshCw, Loader2, Zap, ExternalLink, Eye, EyeOff, FileText, ChevronDown, ChevronRight, ShieldCheck, Layers, List, Pencil } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { AppState, Asset, Liability, AssetType, LiabilityType, Attachment, LIQUID_ASSET_TYPES, isGramPricedAssetType } from '../types';
 import { GlassCard } from './ui/GlassCard';
@@ -12,6 +12,7 @@ interface Props {
   onUpdate: (updates: Partial<AppState>) => void;
   initialTab?: 'assets' | 'liabilities';
   highlightLiquid?: boolean;
+  onOpenAnumatiHub?: () => void;
 }
 
 const ASSET_COLORS: Record<string, string> = {
@@ -180,12 +181,62 @@ const SmartValueBadge: React.FC<{ asset: Asset }> = ({ asset }) => {
   return null;
 };
 
+// ─── Aggregation Source & P&L Badges ─────────────────────────────────
+const AssetSourceBadge: React.FC<{ asset: Asset }> = ({ asset }) => {
+  const agg = asset.aggregation;
+  if (!agg || agg.source === 'MANUAL') return null;
+
+  const label =
+    agg.source === 'ANUMATI_AA'
+      ? `Anumati${agg.brokerName ? ` · ${agg.brokerName}` : agg.fipId ? ` · ${agg.fipId}` : ''}`
+      : agg.source === 'CAS_IMPORT'
+        ? `CAS${agg.brokerName ? ` · ${agg.brokerName}` : ''}`
+        : `CSV${agg.brokerName ? ` · ${agg.brokerName}` : ''}`;
+
+  const colorClass =
+    agg.source === 'ANUMATI_AA'
+      ? 'bg-teal-500/15 text-teal-300 border-teal-400/30'
+      : agg.source === 'CAS_IMPORT'
+        ? 'bg-indigo-500/15 text-indigo-300 border-indigo-400/30'
+        : 'bg-amber-500/15 text-amber-300 border-amber-400/30';
+
+  return (
+    <span className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border font-medium ${colorClass}`}>
+      <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+      <span className="truncate max-w-[160px]">{label}</span>
+    </span>
+  );
+};
+
+const UnrealizedPnLBadge: React.FC<{ value: number; invested?: number }> = ({ value, invested }) => {
+  if (!invested || invested <= 0) return null;
+  const pnl = value - invested;
+  const pct = (pnl / invested) * 100;
+  const positive = pnl >= 0;
+  return (
+    <span className={`text-[10px] font-mono font-medium ${positive ? 'text-emerald-400' : 'text-rose-400'}`}>
+      {positive ? '+' : ''}{formatCurrency(pnl)} ({positive ? '+' : ''}{pct.toFixed(1)}%)
+    </span>
+  );
+};
+
 // ═══════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════════════
-export const AssetsLiabilities: React.FC<Props> = ({ data, onUpdate, initialTab = 'assets', highlightLiquid = false }) => {
+export const AssetsLiabilities: React.FC<Props> = ({
+  data,
+  onUpdate,
+  initialTab = 'assets',
+  highlightLiquid = false,
+  onOpenAnumatiHub,
+}) => {
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'assets' | 'liabilities'>(initialTab);
+  const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
+  const [sourceFilter, setSourceFilter] = useState<'ALL' | 'ANUMATI_AA' | 'IMPORTED' | 'MANUAL'>('ALL');
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set(['STOCK', 'MUTUAL_FUND']));
+  const [groupBrokerFilters, setGroupBrokerFilters] = useState<Record<string, string>>({});
+  const [editingGroupedIds, setEditingGroupedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -207,6 +258,20 @@ export const AssetsLiabilities: React.FC<Props> = ({ data, onUpdate, initialTab 
       return next;
     });
   };
+  const toggleGroupExpand = (type: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev);
+      next.has(type) ? next.delete(type) : next.add(type);
+      return next;
+    });
+  };
+  const toggleGroupedEdit = (id: string) => {
+    setEditingGroupedIds(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
   const togglePassword = (id: string) => {
     setShowPasswords(prev => {
       const next = new Set(prev);
@@ -215,16 +280,18 @@ export const AssetsLiabilities: React.FC<Props> = ({ data, onUpdate, initialTab 
     });
   };
 
-  const addAsset = () => {
+  const addAsset = (presetType: AssetType = 'CASH') => {
     const newAsset: Asset = {
       id: crypto.randomUUID(),
       name: 'New Asset',
       value: 0,
-      type: 'CASH',
+      type: presetType,
       growthRate: 0.06,
       valuationMode: 'manual',
     };
     onUpdate({ assets: [...data.assets, newAsset] });
+    setExpandedGroups(prev => new Set(prev).add(presetType));
+    setEditingGroupedIds(prev => new Set(prev).add(newAsset.id));
   };
 
   const addLiability = () => {
@@ -299,6 +366,68 @@ export const AssetsLiabilities: React.FC<Props> = ({ data, onUpdate, initialTab 
       .map(([type, value]) => ({ name: ASSET_LABELS[type] || type, value, color: ASSET_COLORS[type] || '#64748b' }))
       .sort((a, b) => b.value - a.value);
   }, [data.assets]);
+
+  // Source counts & filtered assets
+  const sourceCounts = useMemo(() => {
+    let anumati = 0;
+    let imported = 0;
+    let manual = 0;
+    data.assets.forEach(a => {
+      const src = a.aggregation?.source;
+      if (src === 'ANUMATI_AA') anumati++;
+      else if (src === 'CAS_IMPORT' || src === 'BROKER_CSV') imported++;
+      else manual++;
+    });
+    return { anumati, imported, manual, total: data.assets.length };
+  }, [data.assets]);
+
+  const filteredAssets = useMemo(() => {
+    if (sourceFilter === 'ALL') return data.assets;
+    return data.assets.filter(a => {
+      const src = a.aggregation?.source;
+      if (sourceFilter === 'ANUMATI_AA') return src === 'ANUMATI_AA';
+      if (sourceFilter === 'IMPORTED') return src === 'CAS_IMPORT' || src === 'BROKER_CSV';
+      return !src || src === 'MANUAL';
+    });
+  }, [data.assets, sourceFilter]);
+
+  // Grouped assets by AssetType for unified INDmoney-style aggregated portfolio view
+  const groupedAssets = useMemo(() => {
+    const map = new Map<AssetType, Asset[]>();
+    filteredAssets.forEach(a => {
+      const arr = map.get(a.type) || [];
+      arr.push(a);
+      map.set(a.type, arr);
+    });
+
+    return Array.from(map.entries())
+      .map(([type, items]) => {
+        const sortedItems = [...items].sort((a, b) => b.value - a.value);
+        const totalValue = sortedItems.reduce((s, a) => s + a.value, 0);
+        const investedItems = sortedItems.filter(a => (a.aggregation?.investedValue || 0) > 0);
+        const totalInvested = investedItems.reduce((s, a) => s + (a.aggregation?.investedValue || 0), 0);
+        const currentValueOfInvested = investedItems.reduce((s, a) => s + a.value, 0);
+
+        const brokerCounts = new Map<string, number>();
+        sortedItems.forEach(a => {
+          const label = a.aggregation?.source && a.aggregation.source !== 'MANUAL'
+            ? (a.aggregation.brokerName || a.aggregation.fipName || 'Synced')
+            : 'Manual';
+          brokerCounts.set(label, (brokerCounts.get(label) || 0) + 1);
+        });
+
+        return {
+          type,
+          items: sortedItems,
+          totalValue,
+          totalInvested: investedItems.length > 0 ? totalInvested : undefined,
+          currentValueOfInvested,
+          brokerCounts: Array.from(brokerCounts.entries()),
+          hasSynced: sortedItems.some(a => a.aggregation && a.aggregation.source !== 'MANUAL'),
+        };
+      })
+      .sort((a, b) => b.totalValue - a.totalValue);
+  }, [filteredAssets]);
 
   // ─── Render smart input fields based on asset type ─────────────────
   const renderSmartFields = (asset: Asset) => {
@@ -610,315 +739,637 @@ export const AssetsLiabilities: React.FC<Props> = ({ data, onUpdate, initialTab 
         </GlassCard>
       )}
 
-      <GlassCard title={t('portfolio_manager')}>
-        <div className="flex gap-4 mb-6 border-b border-white/10 pb-1">
-          <button onClick={() => setActiveTab('assets')} className={`pb-3 px-2 text-sm font-medium transition-colors ${activeTab === 'assets' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-slate-400 hover:text-white'}`}>
-            {t('assets_tab')} ({data.assets.length})
-          </button>
-          <button onClick={() => setActiveTab('liabilities')} className={`pb-3 px-2 text-sm font-medium transition-colors ${activeTab === 'liabilities' ? 'text-rose-400 border-b-2 border-rose-400' : 'text-slate-400 hover:text-white'}`}>
-            {t('liabilities_tab')} ({data.liabilities.length})
-          </button>
+      <GlassCard
+        title={t('portfolio_manager')}
+        action={
+          onOpenAnumatiHub ? (
+            <button
+              type="button"
+              onClick={onOpenAnumatiHub}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-300 text-xs font-semibold transition-all"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Anumati Sync
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 border-b border-white/10 pb-2">
+          <div className="flex gap-4">
+            <button onClick={() => setActiveTab('assets')} className={`pb-2.5 px-2 text-sm font-medium transition-colors ${activeTab === 'assets' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-slate-400 hover:text-white'}`}>
+              {t('assets_tab')} ({data.assets.length})
+            </button>
+            <button onClick={() => setActiveTab('liabilities')} className={`pb-2.5 px-2 text-sm font-medium transition-colors ${activeTab === 'liabilities' ? 'text-rose-400 border-b-2 border-rose-400' : 'text-slate-400 hover:text-white'}`}>
+              {t('liabilities_tab')} ({data.liabilities.length})
+            </button>
+          </div>
+
+          {activeTab === 'assets' && data.assets.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* View mode switcher */}
+              <div className="flex items-center bg-black/25 p-0.5 rounded-lg border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grouped')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
+                    viewMode === 'grouped'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" /> Grouped
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
+                    viewMode === 'list'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <List className="w-3 h-3" /> All List
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-4">
-          {activeTab === 'assets' && (
-            <>
-              <p className="text-[12px] text-slate-500 leading-relaxed -mt-1 mb-2">{t('asset_type_liquid_note')}</p>
-              {highlightLiquid && (
-                <p className="text-[12px] text-emerald-300/80 mb-3">{t('highlight_liquid')}</p>
-              )}
-              {data.assets.length === 0 && (
-                <div className="text-center py-10">
-                  <div className="w-16 h-16 bg-emerald-500/10 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                    <TrendingUp className="w-8 h-8 text-emerald-500/50" />
-                  </div>
-                  <p className="text-slate-400 mb-1">{t('no_assets_tracked')}</p>
-                  <p className="text-slate-500 text-sm mb-4">{t('start_by_adding')}</p>
-                </div>
-              )}
-              {data.assets.map(asset => (
-                <div key={asset.id} className={`bg-white/[0.03] p-5 rounded-2xl border hover:border-white/15 hover:bg-white/[0.05] transition-all group relative ${highlightLiquid && LIQUID_ASSET_TYPES.includes(asset.type) ? 'border-emerald-400/40 bg-emerald-500/[0.06]' : highlightLiquid ? 'border-white/[0.06] opacity-60' : 'border-white/[0.06]'}`} style={{ borderLeft: `3px solid ${ASSET_COLORS[asset.type] || '#64748b'}40` }}>
-                  {savedField === `card-${asset.id}` && (
-                    <div className="absolute top-2 right-2 flex items-center gap-1 px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-[10px] rounded-full border border-emerald-500/20 animate-pulse z-10">✓ Saved</div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                    <div className="sm:col-span-4">
-                      <label className={LABEL_CLASS}>{t('name')}</label>
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg" title={ASSET_LABELS[asset.type]}>{ASSET_ICONS[asset.type] || '📦'}</span>
-                        <input
-                          type="text" value={asset.name}
-                          onChange={(e) => updateAsset(asset.id, { name: e.target.value })}
-                          placeholder="e.g. HDFC Bank, Gold"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <SmartValueBadge asset={asset} />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className={LABEL_CLASS}>{t('type')}</label>
-                      <select
-                        value={asset.type}
-                        onChange={(e) => {
-                          const newType = e.target.value as AssetType;
-                          if (newType !== asset.type) {
-                            if (isGramPricedAssetType(newType) && isGramPricedAssetType(asset.type)) {
-                              onUpdate({
-                                assets: data.assets.map(a => a.id === asset.id ? { ...a, type: newType } : a)
-                              });
-                              return;
-                            }
-                            // Build a clean reset: only include fields we want to keep
-                            const cleanAsset: Asset = {
-                              id: asset.id,
-                              name: asset.name,
-                              value: asset.value,
-                              type: newType,
-                              growthRate: asset.growthRate,
-                              valuationMode: 'manual',
-                            };
-                            if (asset.monthlyIncome) cleanAsset.monthlyIncome = asset.monthlyIncome;
-                            onUpdate({
-                              assets: data.assets.map(a => a.id === asset.id ? cleanAsset : a)
-                            });
-                          }
-                        }}
-                        className={SELECT_CLASS}
-                      >
-                        <optgroup label="💧 Liquid (counted for emergency fund)" style={OPTION_STYLE}>
-                          <option style={OPTION_STYLE} value="CASH">💵 Cash</option>
-                          <option style={OPTION_STYLE} value="SAVINGS_ACCOUNT">🏦 Savings A/C</option>
-                          <option style={OPTION_STYLE} value="MUTUAL_FUND">📊 Mutual Fund</option>
-                          <option style={OPTION_STYLE} value="STOCK">📈 Stocks</option>
-                          <option style={OPTION_STYLE} value="FD">🔒 FD / RD</option>
-                          <option style={OPTION_STYLE} value="BONDS">📜 Bonds / Debentures</option>
-                          <option style={OPTION_STYLE} value="CRYPTO">₿ Crypto</option>
-                          <option style={OPTION_STYLE} value="DIGITAL_GOLD">✨ Digital Gold</option>
-                        </optgroup>
-                        <optgroup label="🔒 Non-Liquid" style={OPTION_STYLE}>
-                          <option style={OPTION_STYLE} value="REAL_ESTATE">🏠 Real Estate</option>
-                          <option style={OPTION_STYLE} value="GOLD">🪙 Gold (SGB/Physical)</option>
-                          <option style={OPTION_STYLE} value="SILVER">🪨 Silver</option>
-                          <option style={OPTION_STYLE} value="EPF_PPF">🏛️ EPF / PPF</option>
-                          <option style={OPTION_STYLE} value="NPS">🎯 NPS</option>
-                          <option style={OPTION_STYLE} value="INSURANCE">🛡️ Insurance / ULIP</option>
-                          <option style={OPTION_STYLE} value="ESOPS">💼 ESOPs / RSUs</option>
-                          <option style={OPTION_STYLE} value="LENDING">🤝 Lending / Given</option>
-                          <option style={OPTION_STYLE} value="VEHICLE">🚗 Vehicle</option>
-                          <option style={OPTION_STYLE} value="OTHER">📦 Other</option>
-                        </optgroup>
-                      </select>
-                    </div>
-                    {/* Show manual value input only when NOT in smart mode */}
-                    {asset.valuationMode !== 'smart' && (
-                      <div className="sm:col-span-2">
-                        <label className={LABEL_CLASS}>{t('value')}</label>
-                        <input
-                          type="text" inputMode="decimal" value={formatIndian(asset.value)}
-                          onChange={(e) => updateAsset(asset.id, { value: parseIndian(e.target.value) })}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    )}
-                    {asset.valuationMode === 'smart' && (
-                      <div className="sm:col-span-2">
-                        <label className={LABEL_CLASS}>{t('value')}</label>
-                        <div className="text-emerald-400 font-bold font-mono pb-1 text-sm">{formatCurrency(asset.value)}</div>
-                      </div>
-                    )}
-                    <div className="sm:col-span-2">
-                      <label className={LABEL_CLASS}>{t('growth_pct')}</label>
+          {activeTab === 'assets' && (() => {
+            const renderAssetCard = (asset: Asset) => (
+              <div key={asset.id} className={`bg-white/[0.03] p-5 rounded-2xl border hover:border-white/15 hover:bg-white/[0.05] transition-all group relative ${highlightLiquid && LIQUID_ASSET_TYPES.includes(asset.type) ? 'border-emerald-400/40 bg-emerald-500/[0.06]' : highlightLiquid ? 'border-white/[0.06] opacity-60' : 'border-white/[0.06]'}`} style={{ borderLeft: `3px solid ${ASSET_COLORS[asset.type] || '#64748b'}40` }}>
+                {savedField === `card-${asset.id}` && (
+                  <div className="absolute top-2 right-2 flex items-center gap-1 px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-[10px] rounded-full border border-emerald-500/20 animate-pulse z-10">✓ Saved</div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  <div className="sm:col-span-4">
+                    <label className={LABEL_CLASS}>{t('name')}</label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg" title={ASSET_LABELS[asset.type]}>{ASSET_ICONS[asset.type] || '📦'}</span>
                       <input
-                        type="text" inputMode="decimal"
-                        defaultValue={(asset.growthRate * 100).toFixed(1)}
-                        key={`growth-${asset.id}-${asset.type}`}
-                        onBlur={(e) => {
-                          const val = parseFloat(e.target.value);
-                          updateAsset(asset.id, { growthRate: (isNaN(val) ? 0 : val) / 100 });
-                        }}
+                        type="text" value={asset.name}
+                        onChange={(e) => updateAsset(asset.id, { name: e.target.value })}
+                        placeholder="e.g. HDFC Bank, Gold"
                         className={INPUT_CLASS}
                       />
                     </div>
-                    <div className="sm:col-span-1 flex justify-end items-end gap-0.5">
-                      <button onClick={() => toggleExpand(asset.id)} title="Tracking details" className={`p-2 rounded-lg transition-all ${expandedCards.has(asset.id) ? 'text-indigo-400 bg-indigo-400/10' : 'text-slate-500 hover:text-indigo-400 hover:bg-indigo-400/10'}`}>
-                        <FileText className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => removeAsset(asset.id)} title="Remove asset" className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-all">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                      <AssetSourceBadge asset={asset} />
+                      <UnrealizedPnLBadge value={asset.value} invested={asset.aggregation?.investedValue} />
                     </div>
+                    <SmartValueBadge asset={asset} />
                   </div>
-                  {/* Smart fields row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                    {renderSmartFields(asset)}
+                  <div className="sm:col-span-3">
+                    <label className={LABEL_CLASS}>{t('type')}</label>
+                    <select
+                      value={asset.type}
+                      onChange={(e) => {
+                        const newType = e.target.value as AssetType;
+                        if (newType !== asset.type) {
+                          if (isGramPricedAssetType(newType) && isGramPricedAssetType(asset.type)) {
+                            onUpdate({
+                              assets: data.assets.map(a => a.id === asset.id ? { ...a, type: newType } : a)
+                            });
+                            return;
+                          }
+                          const cleanAsset: Asset = {
+                            id: asset.id,
+                            name: asset.name,
+                            value: asset.value,
+                            type: newType,
+                            growthRate: asset.growthRate,
+                            valuationMode: 'manual',
+                          };
+                          if (asset.monthlyIncome) cleanAsset.monthlyIncome = asset.monthlyIncome;
+                          if (asset.aggregation) cleanAsset.aggregation = asset.aggregation;
+                          onUpdate({
+                            assets: data.assets.map(a => a.id === asset.id ? cleanAsset : a)
+                          });
+                        }
+                      }}
+                      className={SELECT_CLASS}
+                    >
+                      <optgroup label="💧 Liquid (counted for emergency fund)" style={OPTION_STYLE}>
+                        <option style={OPTION_STYLE} value="CASH">💵 Cash</option>
+                        <option style={OPTION_STYLE} value="SAVINGS_ACCOUNT">🏦 Savings A/C</option>
+                        <option style={OPTION_STYLE} value="MUTUAL_FUND">📊 Mutual Fund</option>
+                        <option style={OPTION_STYLE} value="STOCK">📈 Stocks</option>
+                        <option style={OPTION_STYLE} value="FD">🔒 FD / RD</option>
+                        <option style={OPTION_STYLE} value="BONDS">📜 Bonds / Debentures</option>
+                        <option style={OPTION_STYLE} value="CRYPTO">₿ Crypto</option>
+                        <option style={OPTION_STYLE} value="DIGITAL_GOLD">✨ Digital Gold</option>
+                      </optgroup>
+                      <optgroup label="🔒 Non-Liquid" style={OPTION_STYLE}>
+                        <option style={OPTION_STYLE} value="REAL_ESTATE">🏠 Real Estate</option>
+                        <option style={OPTION_STYLE} value="GOLD">🪙 Gold (SGB/Physical)</option>
+                        <option style={OPTION_STYLE} value="SILVER">🪨 Silver</option>
+                        <option style={OPTION_STYLE} value="EPF_PPF">🏛️ EPF / PPF</option>
+                        <option style={OPTION_STYLE} value="NPS">🎯 NPS</option>
+                        <option style={OPTION_STYLE} value="INSURANCE">🛡️ Insurance / ULIP</option>
+                        <option style={OPTION_STYLE} value="ESOPS">💼 ESOPs / RSUs</option>
+                        <option style={OPTION_STYLE} value="LENDING">🤝 Lending / Given</option>
+                        <option style={OPTION_STYLE} value="VEHICLE">🚗 Vehicle</option>
+                        <option style={OPTION_STYLE} value="OTHER">📦 Other</option>
+                      </optgroup>
+                    </select>
                   </div>
-                  {/* Tracking Details (collapsible) */}
-                  {expandedCards.has(asset.id) && (
-                    <div className="mt-3 pt-3 border-t border-white/5 animate-in slide-in-from-top-1">
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="text-[11px] text-slate-500 font-medium">Tracking Details</span>
-                        {savedField === `panel-${asset.id}` && (
-                          <span className="text-[10px] text-emerald-400 flex items-center gap-1 animate-pulse">✓ Auto-saved</span>
-                        )}
+                  {asset.valuationMode !== 'smart' && (
+                    <div className="sm:col-span-2">
+                      <label className={LABEL_CLASS}>{t('value')}</label>
+                      <input
+                        type="text" inputMode="decimal" value={formatIndian(asset.value)}
+                        onChange={(e) => updateAsset(asset.id, { value: parseIndian(e.target.value) })}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  )}
+                  {asset.valuationMode === 'smart' && (
+                    <div className="sm:col-span-2">
+                      <label className={LABEL_CLASS}>{t('value')}</label>
+                      <div className="text-emerald-400 font-bold font-mono pb-1 text-sm">{formatCurrency(asset.value)}</div>
+                    </div>
+                  )}
+                  <div className="sm:col-span-2">
+                    <label className={LABEL_CLASS}>{t('growth_pct')}</label>
+                    <input
+                      type="text" inputMode="decimal"
+                      defaultValue={(asset.growthRate * 100).toFixed(1)}
+                      key={`growth-${asset.id}-${asset.type}`}
+                      onBlur={(e) => {
+                        const val = parseFloat(e.target.value);
+                        updateAsset(asset.id, { growthRate: (isNaN(val) ? 0 : val) / 100 });
+                      }}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div className="sm:col-span-1 flex justify-end items-end gap-0.5">
+                    <button onClick={() => toggleExpand(asset.id)} title="Tracking details" className={`p-2 rounded-lg transition-all ${expandedCards.has(asset.id) ? 'text-indigo-400 bg-indigo-400/10' : 'text-slate-500 hover:text-indigo-400 hover:bg-indigo-400/10'}`}>
+                      <FileText className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => removeAsset(asset.id)} title="Remove asset" className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-all">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                  {renderSmartFields(asset)}
+                </div>
+                {expandedCards.has(asset.id) && (
+                  <div className="mt-3 pt-3 border-t border-white/5 animate-in slide-in-from-top-1">
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-[11px] text-slate-500 font-medium">Tracking Details</span>
+                      {savedField === `panel-${asset.id}` && (
+                        <span className="text-[10px] text-emerald-400 flex items-center gap-1 animate-pulse">✓ Auto-saved</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                      <div className="sm:col-span-5">
+                        <label className={LABEL_CLASS}>Portal URL</label>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="url"
+                            value={asset.trackingUrl || ''}
+                            onChange={(e) => updateAsset(asset.id, { trackingUrl: e.target.value })}
+                            onBlur={() => flashSaved(`panel-${asset.id}`)}
+                            placeholder="https://kuvera.in"
+                            className={INPUT_CLASS}
+                          />
+                          {asset.trackingUrl && (
+                            <a href={asset.trackingUrl} target="_blank" rel="noopener noreferrer" className="p-2.5 text-slate-500 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-lg transition-all shrink-0">
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
+                          )}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                        <div className="sm:col-span-5">
-                          <label className={LABEL_CLASS}>Portal URL</label>
+                      <div className="sm:col-span-3">
+                        <label className={LABEL_CLASS}>Username</label>
+                        <input
+                          type="text"
+                          value={asset.trackingUsername || ''}
+                          onChange={(e) => updateAsset(asset.id, { trackingUsername: e.target.value })}
+                          onBlur={() => flashSaved(`panel-${asset.id}`)}
+                          placeholder="login ID or email"
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className={LABEL_CLASS}>Password</label>
+                        <div className="flex gap-1.5">
+                          <input
+                            type={showPasswords.has(asset.id) ? 'text' : 'password'}
+                            value={asset.trackingPassword || ''}
+                            onChange={(e) => updateAsset(asset.id, { trackingPassword: e.target.value })}
+                            onBlur={() => flashSaved(`panel-${asset.id}`)}
+                            placeholder="••••••••"
+                            className={INPUT_CLASS}
+                          />
+                          <button onClick={() => togglePassword(asset.id)} className="p-2.5 text-slate-500 hover:text-white hover:bg-white/5 rounded-lg transition-all shrink-0">
+                            {showPasswords.has(asset.id) ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {asset.type === 'REAL_ESTATE' && (
+                        <div className="sm:col-span-12">
+                          <label className={LABEL_CLASS}>📍 Location / Maps Link</label>
                           <div className="flex gap-1.5">
                             <input
-                              type="url"
-                              value={asset.trackingUrl || ''}
-                              onChange={(e) => updateAsset(asset.id, { trackingUrl: e.target.value })}
+                              type="text"
+                              value={asset.location || ''}
+                              onChange={(e) => updateAsset(asset.id, { location: e.target.value })}
                               onBlur={() => flashSaved(`panel-${asset.id}`)}
-                              placeholder="https://kuvera.in"
+                              placeholder="Enter address or paste Google Maps link"
                               className={INPUT_CLASS}
                             />
-                            {asset.trackingUrl && (
-                              <a href={asset.trackingUrl} target="_blank" rel="noopener noreferrer" className="p-2.5 text-slate-500 hover:text-indigo-400 hover:bg-indigo-400/10 rounded-lg transition-all shrink-0">
+                            {asset.location && (
+                              <a
+                                href={asset.location.startsWith('http') ? asset.location : `https://maps.google.com/?q=${encodeURIComponent(asset.location)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-2.5 text-slate-500 hover:text-blue-400 hover:bg-blue-400/10 rounded-lg transition-all shrink-0"
+                                title="Open in Maps"
+                              >
                                 <ExternalLink className="w-4 h-4" />
                               </a>
                             )}
                           </div>
                         </div>
-                        <div className="sm:col-span-3">
-                          <label className={LABEL_CLASS}>Username</label>
-                          <input
-                            type="text"
-                            value={asset.trackingUsername || ''}
-                            onChange={(e) => updateAsset(asset.id, { trackingUsername: e.target.value })}
-                            onBlur={() => flashSaved(`panel-${asset.id}`)}
-                            placeholder="login ID or email"
-                            className={INPUT_CLASS}
-                          />
-                        </div>
-                        <div className="sm:col-span-4">
-                          <label className={LABEL_CLASS}>Password</label>
-                          <div className="flex gap-1.5">
-                            <input
-                              type={showPasswords.has(asset.id) ? 'text' : 'password'}
-                              value={asset.trackingPassword || ''}
-                              onChange={(e) => updateAsset(asset.id, { trackingPassword: e.target.value })}
-                              onBlur={() => flashSaved(`panel-${asset.id}`)}
-                              placeholder="••••••••"
-                              className={INPUT_CLASS}
-                            />
-                            <button onClick={() => togglePassword(asset.id)} className="p-2.5 text-slate-500 hover:text-white hover:bg-white/5 rounded-lg transition-all shrink-0">
-                              {showPasswords.has(asset.id) ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
+                      )}
 
-                        {/* Context-Specific: Real Estate Location */}
-                        {asset.type === 'REAL_ESTATE' && (
-                          <div className="sm:col-span-12">
-                            <label className={LABEL_CLASS}>📍 Location / Maps Link</label>
-                            <div className="flex gap-1.5">
-                              <input
-                                type="text"
-                                value={asset.location || ''}
-                                onChange={(e) => updateAsset(asset.id, { location: e.target.value })}
-                                onBlur={() => flashSaved(`panel-${asset.id}`)}
-                                placeholder="Enter address or paste Google Maps link"
-                                className={INPUT_CLASS}
-                              />
-                              {asset.location && (
-                                <a
-                                  href={asset.location.startsWith('http') ? asset.location : `https://maps.google.com/?q=${encodeURIComponent(asset.location)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="p-2.5 text-slate-500 hover:text-blue-400 hover:bg-blue-400/10 rounded-lg transition-all shrink-0"
-                                  title="Open in Maps"
-                                >
-                                  <ExternalLink className="w-4 h-4" />
-                                </a>
-                              )}
-                            </div>
+                      <div className="sm:col-span-12">
+                        <label className={LABEL_CLASS}>{t('notes')}</label>
+                        <textarea
+                          value={asset.notes || ''}
+                          onChange={(e) => updateAsset(asset.id, { notes: e.target.value })}
+                          onBlur={() => flashSaved(`panel-${asset.id}`)}
+                          placeholder={
+                            asset.type === 'REAL_ESTATE' ? 'Property details, registration number, builder name, possession date...' :
+                              asset.type === 'GOLD' || asset.type === 'SILVER' ? 'Purity (24K/22K), form (coins/bars/jewellery), purchase date, dealer...' :
+                              asset.type === 'DIGITAL_GOLD' ? 'Platform (Paytm/Groww/etc.), lock-in if any, purchase date...' :
+                                asset.type === 'FD' ? 'Maturity date, FD number, auto-renewal status, nominee...' :
+                                  asset.type === 'INSURANCE' ? 'Policy number, premium amount, due date, sum assured, nominee...' :
+                                    asset.type === 'VEHICLE' ? 'Registration number, model, purchase date, insurance expiry...' :
+                                      asset.type === 'BONDS' ? 'Bond series, maturity date, coupon rate, ISIN...' :
+                                        asset.type === 'EPF_PPF' || asset.type === 'NPS' ? 'UAN/PRAN number, employer, contribution amount...' :
+                                          t('notes_placeholder_asset')
+                          }
+                          rows={2}
+                          className={`${INPUT_CLASS} resize-none`}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-12">
+                        <label className={LABEL_CLASS}>📎 Attachments</label>
+                        {(asset.attachments || []).length > 0 && (
+                          <div className="space-y-1.5 mb-2">
+                            {(asset.attachments || []).map(att => (
+                              <div key={att.id} className="flex items-center gap-2 bg-white/[0.03] px-3 py-1.5 rounded-lg border border-white/[0.06] group">
+                                <span className="text-xs">{att.type === 'image' ? '🖼️' : att.type === 'document' ? '📄' : '🔗'}</span>
+                                <a href={att.url} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-400 hover:text-indigo-300 truncate flex-1">{att.name}</a>
+                                <button onClick={() => updateAsset(asset.id, { attachments: (asset.attachments || []).filter(a => a.id !== att.id) })} className="text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all p-0.5" title="Remove">
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
                           </div>
                         )}
-
-                        <div className="sm:col-span-12">
-                          <label className={LABEL_CLASS}>{t('notes')}</label>
-                          <textarea
-                            value={asset.notes || ''}
-                            onChange={(e) => updateAsset(asset.id, { notes: e.target.value })}
-                            onBlur={() => flashSaved(`panel-${asset.id}`)}
-                            placeholder={
-                              asset.type === 'REAL_ESTATE' ? 'Property details, registration number, builder name, possession date...' :
-                                asset.type === 'GOLD' || asset.type === 'SILVER' ? 'Purity (24K/22K), form (coins/bars/jewellery), purchase date, dealer...' :
-                                asset.type === 'DIGITAL_GOLD' ? 'Platform (Paytm/Groww/etc.), lock-in if any, purchase date...' :
-                                  asset.type === 'FD' ? 'Maturity date, FD number, auto-renewal status, nominee...' :
-                                    asset.type === 'INSURANCE' ? 'Policy number, premium amount, due date, sum assured, nominee...' :
-                                      asset.type === 'VEHICLE' ? 'Registration number, model, purchase date, insurance expiry...' :
-                                        asset.type === 'BONDS' ? 'Bond series, maturity date, coupon rate, ISIN...' :
-                                          asset.type === 'EPF_PPF' || asset.type === 'NPS' ? 'UAN/PRAN number, employer, contribution amount...' :
-                                            t('notes_placeholder_asset')
-                            }
-                            rows={2}
-                            className={`${INPUT_CLASS} resize-none`}
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            placeholder="Link name (e.g. Sale deed)"
+                            id={`att-name-${asset.id}`}
+                            className={`${INPUT_CLASS} text-xs`}
                           />
-                        </div>
-
-                        {/* Attachments */}
-                        <div className="sm:col-span-12">
-                          <label className={LABEL_CLASS}>📎 Attachments</label>
-                          {(asset.attachments || []).length > 0 && (
-                            <div className="space-y-1.5 mb-2">
-                              {(asset.attachments || []).map(att => (
-                                <div key={att.id} className="flex items-center gap-2 bg-white/[0.03] px-3 py-1.5 rounded-lg border border-white/[0.06] group">
-                                  <span className="text-xs">{att.type === 'image' ? '🖼️' : att.type === 'document' ? '📄' : '🔗'}</span>
-                                  <a href={att.url} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-400 hover:text-indigo-300 truncate flex-1">{att.name}</a>
-                                  <button onClick={() => updateAsset(asset.id, { attachments: (asset.attachments || []).filter(a => a.id !== att.id) })} className="text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all p-0.5" title="Remove">
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className="flex gap-1.5">
-                            <input
-                              type="text"
-                              placeholder="Link name (e.g. Sale deed)"
-                              id={`att-name-${asset.id}`}
-                              className={`${INPUT_CLASS} text-xs`}
-                            />
-                            <input
-                              type="url"
-                              placeholder="Paste URL (Drive, OneDrive...)"
-                              id={`att-url-${asset.id}`}
-                              className={`${INPUT_CLASS} text-xs flex-1`}
-                            />
-                            <button
-                              onClick={() => {
-                                const nameEl = document.getElementById(`att-name-${asset.id}`) as HTMLInputElement;
-                                const urlEl = document.getElementById(`att-url-${asset.id}`) as HTMLInputElement;
-                                if (nameEl?.value && urlEl?.value) {
-                                  const newAtt: Attachment = {
-                                    id: crypto.randomUUID(),
-                                    name: nameEl.value,
-                                    url: urlEl.value,
-                                    type: urlEl.value.match(/\.(jpg|jpeg|png|gif|webp|svg)/i) ? 'image' : urlEl.value.match(/\.(pdf|doc|docx|xls|xlsx)/i) ? 'document' : 'link',
-                                  };
-                                  updateAsset(asset.id, { attachments: [...(asset.attachments || []), newAtt] });
-                                  nameEl.value = '';
-                                  urlEl.value = '';
-                                }
-                              }}
-                              className="px-3 py-2 bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30 rounded-lg text-xs font-medium transition-all shrink-0"
-                            >
-                              + Add
-                            </button>
-                          </div>
+                          <input
+                            type="url"
+                            placeholder="Paste URL (Drive, OneDrive...)"
+                            id={`att-url-${asset.id}`}
+                            className={`${INPUT_CLASS} text-xs flex-1`}
+                          />
+                          <button
+                            onClick={() => {
+                              const nameEl = document.getElementById(`att-name-${asset.id}`) as HTMLInputElement;
+                              const urlEl = document.getElementById(`att-url-${asset.id}`) as HTMLInputElement;
+                              if (nameEl?.value && urlEl?.value) {
+                                const newAtt: Attachment = {
+                                  id: crypto.randomUUID(),
+                                  name: nameEl.value,
+                                  url: urlEl.value,
+                                  type: urlEl.value.match(/\.(jpg|jpeg|png|gif|webp|svg)/i) ? 'image' : urlEl.value.match(/\.(pdf|doc|docx|xls|xlsx)/i) ? 'document' : 'link',
+                                };
+                                updateAsset(asset.id, { attachments: [...(asset.attachments || []), newAtt] });
+                                nameEl.value = '';
+                                urlEl.value = '';
+                              }
+                            }}
+                            className="px-3 py-2 bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/30 rounded-lg text-xs font-medium transition-all shrink-0"
+                          >
+                            + Add
+                          </button>
                         </div>
                       </div>
                     </div>
-                  )}
-                </div>
-              ))}
-              <button onClick={addAsset} className="w-full py-3.5 border-2 border-dashed border-white/10 rounded-2xl text-slate-500 hover:text-emerald-300 hover:border-emerald-400/30 hover:bg-emerald-400/5 transition-all flex items-center justify-center gap-2 active:scale-[0.98]">
-                <Plus className="w-4 h-4" /> {t('add_asset')}
-              </button>
-            </>
-          )}
+                  </div>
+                )}
+              </div>
+            );
+
+            return (
+              <>
+                <p className="text-[12px] text-slate-500 leading-relaxed -mt-1 mb-2">{t('asset_type_liquid_note')}</p>
+                {highlightLiquid && (
+                  <p className="text-[12px] text-emerald-300/80 mb-3">{t('highlight_liquid')}</p>
+                )}
+
+                {/* Source Filter Pills (shown when user has any synced/imported assets) */}
+                {(sourceCounts.anumati > 0 || sourceCounts.imported > 0) && (
+                  <div className="flex items-center gap-1.5 flex-wrap pb-1">
+                    {[
+                      { id: 'ALL' as const, label: `All (${sourceCounts.total})` },
+                      { id: 'ANUMATI_AA' as const, label: `Anumati Synced (${sourceCounts.anumati})` },
+                      { id: 'IMPORTED' as const, label: `CAS / CSV (${sourceCounts.imported})` },
+                      { id: 'MANUAL' as const, label: `Manual (${sourceCounts.manual})` },
+                    ].map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setSourceFilter(f.id)}
+                        className={`text-[11px] px-2.5 py-1 rounded-full border transition-all ${
+                          sourceFilter === f.id
+                            ? 'bg-teal-500/20 text-teal-200 border-teal-400/40 font-semibold'
+                            : 'bg-white/[0.03] text-slate-400 border-white/10 hover:text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {data.assets.length === 0 && (
+                  <div className="text-center py-10 space-y-3">
+                    <div className="w-16 h-16 bg-emerald-500/10 rounded-2xl flex items-center justify-center mx-auto">
+                      <TrendingUp className="w-8 h-8 text-emerald-500/50" />
+                    </div>
+                    <div>
+                      <p className="text-slate-400 mb-1">{t('no_assets_tracked')}</p>
+                      <p className="text-slate-500 text-sm">{t('start_by_adding')}</p>
+                    </div>
+                    {onOpenAnumatiHub && (
+                      <button
+                        type="button"
+                        onClick={onOpenAnumatiHub}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition-colors"
+                      >
+                        <ShieldCheck className="w-4 h-4" /> Auto-Aggregate via Anumati or CSV/CAS
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* GROUPED BY ASSET CLASS VIEW (INDmoney-style aggregation) */}
+                {viewMode === 'grouped' && groupedAssets.length > 0 && (
+                  <div className="space-y-3">
+                    {groupedAssets.map(group => {
+                      const isExpanded = expandedGroups.has(group.type);
+                      const isLiquidGroup = LIQUID_ASSET_TYPES.includes(group.type);
+                      const pctOfTotal = totalAssets > 0 ? ((group.totalValue / totalAssets) * 100).toFixed(1) : '0.0';
+                      const activeBrokerFilter = groupBrokerFilters[group.type] || 'ALL';
+                      const visibleItems = activeBrokerFilter === 'ALL'
+                        ? group.items
+                        : group.items.filter(a => {
+                            const label = a.aggregation?.source && a.aggregation.source !== 'MANUAL'
+                              ? (a.aggregation.brokerName || a.aggregation.fipName || 'Synced')
+                              : 'Manual';
+                            return label === activeBrokerFilter;
+                          });
+
+                      return (
+                        <div
+                          key={group.type}
+                          className={`rounded-2xl border overflow-hidden transition-all ${
+                            highlightLiquid && isLiquidGroup
+                              ? 'border-emerald-400/40 bg-emerald-500/[0.06]'
+                              : highlightLiquid
+                                ? 'border-white/[0.06] bg-white/[0.02] opacity-60'
+                                : 'border-white/10 bg-white/[0.03]'
+                          }`}
+                          style={{ borderLeft: `4px solid ${ASSET_COLORS[group.type] || '#64748b'}` }}
+                        >
+                          {/* Category Summary Header */}
+                          <button
+                            type="button"
+                            onClick={() => toggleGroupExpand(group.type)}
+                            className="w-full px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors text-left"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="text-slate-400 shrink-0">
+                                {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                              </div>
+                              <span className="text-2xl shrink-0">{ASSET_ICONS[group.type] || '📦'}</span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-base font-bold text-white">
+                                    {ASSET_LABELS[group.type] || group.type}
+                                  </span>
+                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300 font-medium">
+                                    {group.items.length} {group.items.length === 1 ? 'holding' : 'holdings'}
+                                  </span>
+                                  {group.hasSynced && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-400/25">
+                                      <ShieldCheck className="w-2.5 h-2.5" /> Aggregated
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                  {group.brokerCounts.map(([broker, count]) => (
+                                    <span
+                                      key={broker}
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-black/25 text-slate-400 border border-white/5"
+                                    >
+                                      {broker} ({count})
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex sm:flex-col items-baseline sm:items-end justify-between sm:justify-center gap-1 pl-9 sm:pl-0 shrink-0">
+                              <div className="text-lg font-bold font-mono text-white">
+                                {formatCurrency(group.totalValue)}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <UnrealizedPnLBadge
+                                  value={group.currentValueOfInvested}
+                                  invested={group.totalInvested}
+                                />
+                                <span className="text-[11px] text-slate-400 font-mono">
+                                  {pctOfTotal}%
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+
+                          {/* Expanded Holdings Breakdown */}
+                          {isExpanded && (
+                            <div className="px-4 pb-4 pt-2 border-t border-white/10 bg-black/20 space-y-2.5">
+                              {/* Multi-broker / FIP sub-filter strip */}
+                              {group.brokerCounts.length > 1 && (
+                                <div className="flex items-center justify-between gap-2 flex-wrap pb-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => setGroupBrokerFilters(prev => ({ ...prev, [group.type]: 'ALL' }))}
+                                      className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${
+                                        activeBrokerFilter === 'ALL'
+                                          ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40 font-semibold'
+                                          : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
+                                      }`}
+                                    >
+                                      All Sources ({group.items.length})
+                                    </button>
+                                    {group.brokerCounts.map(([broker, count]) => (
+                                      <button
+                                        key={broker}
+                                        type="button"
+                                        onClick={() => setGroupBrokerFilters(prev => ({ ...prev, [group.type]: broker }))}
+                                        className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${
+                                          activeBrokerFilter === broker
+                                            ? 'bg-teal-500/25 text-teal-200 border-teal-400/40 font-semibold'
+                                            : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
+                                        }`}
+                                      >
+                                        {broker} ({count})
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => addAsset(group.type)}
+                                    className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium"
+                                  >
+                                    + Add {ASSET_LABELS[group.type]}
+                                  </button>
+                                </div>
+                              )}
+
+                              {visibleItems.map(asset => {
+                                const isEditing = editingGroupedIds.has(asset.id);
+                                if (isEditing) {
+                                  return (
+                                    <div key={asset.id} className="space-y-1.5">
+                                      <div className="flex justify-end">
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleGroupedEdit(asset.id)}
+                                          className="text-[11px] text-indigo-300 hover:text-white px-2 py-0.5 rounded bg-indigo-500/15"
+                                        >
+                                          Done Editing
+                                        </button>
+                                      </div>
+                                      {renderAssetCard(asset)}
+                                    </div>
+                                  );
+                                }
+
+                                return (
+                                  <div
+                                    key={asset.id}
+                                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] transition-all"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-sm font-semibold text-white truncate">
+                                          {asset.name}
+                                        </span>
+                                        <AssetSourceBadge asset={asset} />
+                                      </div>
+                                      <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-slate-400">
+                                        {asset.type === 'MUTUAL_FUND' && asset.units && asset.navPerUnit ? (
+                                          <span className="font-mono text-indigo-300/90">
+                                            {asset.units.toFixed(3)} units × ₹{asset.navPerUnit.toFixed(2)}
+                                          </span>
+                                        ) : asset.quantity && asset.pricePerUnit ? (
+                                          <span className="font-mono text-amber-300/90">
+                                            {asset.quantity}{isGramPricedAssetType(asset.type) ? 'g' : ' qty'} × ₹{asset.pricePerUnit.toLocaleString('en-IN')}
+                                          </span>
+                                        ) : null}
+                                        {asset.aggregation?.isin && (
+                                          <span className="font-mono text-[10px] text-slate-500">
+                                            ISIN: {asset.aggregation.isin}
+                                          </span>
+                                        )}
+                                        {asset.aggregation?.folioOrDemat && (
+                                          <span className="font-mono text-[10px] text-slate-500">
+                                            {asset.aggregation.folioOrDemat}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                      <div className="text-left sm:text-right">
+                                        <div className="text-sm font-bold font-mono text-white">
+                                          {formatCurrency(asset.value)}
+                                        </div>
+                                        <div className="flex items-center sm:justify-end gap-1.5">
+                                          <UnrealizedPnLBadge
+                                            value={asset.value}
+                                            invested={asset.aggregation?.investedValue}
+                                          />
+                                          {!asset.aggregation?.investedValue && (
+                                            <span className="text-[10px] text-slate-500">
+                                              {(asset.growthRate * 100).toFixed(1)}% exp.
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        {asset.type === 'MUTUAL_FUND' && asset.schemeCode && (
+                                          <NavRefreshButton
+                                            schemeCode={asset.schemeCode}
+                                            onRefresh={(nav) => handleNavRefresh(asset.id, nav)}
+                                          />
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleGroupedEdit(asset.id)}
+                                          title="Edit holding"
+                                          className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => removeAsset(asset.id)}
+                                          title="Remove holding"
+                                          className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-400/10 rounded-lg transition-colors"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* FLAT EDITABLE LIST VIEW */}
+                {viewMode === 'list' && filteredAssets.map(asset => renderAssetCard(asset))}
+
+                <button onClick={() => addAsset()} className="w-full py-3.5 border-2 border-dashed border-white/10 rounded-2xl text-slate-500 hover:text-emerald-300 hover:border-emerald-400/30 hover:bg-emerald-400/5 transition-all flex items-center justify-center gap-2 active:scale-[0.98]">
+                  <Plus className="w-4 h-4" /> {t('add_asset')}
+                </button>
+              </>
+            );
+          })()}
 
           {activeTab === 'liabilities' && (
             <>

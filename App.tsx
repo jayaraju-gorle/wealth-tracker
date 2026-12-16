@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { HashRouter } from 'react-router-dom';
-import { LayoutDashboard, Wallet, History, Menu, X, Activity, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Calendar, Globe, ShieldCheck } from 'lucide-react';
+import { LayoutDashboard, Wallet, History, Menu, X, Activity, TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Calendar, Globe, ShieldCheck, Link2, ArrowRight } from 'lucide-react';
 import { useStore } from './services/store';
 import { AssetsLiabilities } from './components/AssetsLiabilities';
 import { HistoryMachine } from './components/HistoryMachine';
 import { Projections } from './components/Projections';
 import { Milestones } from './components/Milestones';
 import { SyncManager } from './components/SyncManager';
+import { AnumatiHub } from './components/AnumatiHub';
 import { ChatBot } from './components/ChatBot';
 import { Toast } from './components/ui/Toast';
 import { formatCurrency, formatCompact } from './utils';
@@ -22,7 +23,7 @@ const App: React.FC = () => {
   React.useEffect(() => {
     if (autoSnapshotTaken) setShowToast(true);
   }, [autoSnapshotTaken]);
-  const [activeView, setActiveView] = useState<'dashboard' | 'assets' | 'history'>('dashboard');
+  const [activeView, setActiveView] = useState<'dashboard' | 'assets' | 'connections' | 'history'>('dashboard');
   const [portfolioTab, setPortfolioTab] = useState<'assets' | 'liabilities'>('assets');
   const [highlightLiquid, setHighlightLiquid] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -34,9 +35,33 @@ const App: React.FC = () => {
     setMobileMenuOpen(false);
   };
 
+  const openAnumatiHub = () => {
+    setHighlightLiquid(false);
+    setActiveView('connections');
+    setMobileMenuOpen(false);
+  };
+
   const totalAssets = useMemo(() => state.assets.reduce((a, b) => a + b.value, 0), [state.assets]);
   const totalLiabilities = useMemo(() => state.liabilities.reduce((a, b) => a + b.value, 0), [state.liabilities]);
   const netWorth = totalAssets - totalLiabilities;
+
+  const activeConsentCount = useMemo(
+    () => (state.aaConsents || []).filter(c => c.status === 'ACTIVE').length,
+    [state.aaConsents]
+  );
+
+  const aggregatedAssetsSummary = useMemo(() => {
+    const synced = state.assets.filter(a => a.aggregation && a.aggregation.source !== 'MANUAL');
+    const total = synced.reduce((s, a) => s + a.value, 0);
+    const brokers = Array.from(
+      new Set(
+        synced
+          .map(a => a.aggregation?.brokerName || a.aggregation?.fipName)
+          .filter(Boolean)
+      )
+    ) as string[];
+    return { count: synced.length, total, brokers };
+  }, [state.assets]);
 
   // Calculate month-over-month change from snapshots
   const monthChange = useMemo(() => {
@@ -51,7 +76,7 @@ const App: React.FC = () => {
 
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const NavItem = ({ view, label, icon: Icon }: any) => (
+  const NavItem = ({ view, label, icon: Icon, badge }: any) => (
     <button
       onClick={() => {
         if (view === 'assets') {
@@ -62,13 +87,20 @@ const App: React.FC = () => {
           setMobileMenuOpen(false);
         }
       }}
-      className={`flex items-center gap-3 w-full px-4 py-3 rounded-xl transition-all ${activeView === view
+      className={`flex items-center justify-between gap-3 w-full px-4 py-3 rounded-xl transition-all ${activeView === view
         ? 'bg-white/10 text-white shadow-lg border border-white/5'
         : 'text-slate-400 hover:bg-white/5 hover:text-white'
         }`}
     >
-      <Icon className="w-5 h-5" />
-      <span className="font-medium">{label}</span>
+      <div className="flex items-center gap-3">
+        <Icon className="w-5 h-5" />
+        <span className="font-medium">{label}</span>
+      </div>
+      {badge > 0 && (
+        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-400/30">
+          {badge}
+        </span>
+      )}
     </button>
   );
 
@@ -108,6 +140,7 @@ const App: React.FC = () => {
           <div className="space-y-2">
             <NavItem view="dashboard" label={t('nav_dashboard')} icon={LayoutDashboard} />
             <NavItem view="assets" label={t('nav_assets')} icon={Wallet} />
+            <NavItem view="connections" label={t('nav_connections')} icon={Link2} badge={activeConsentCount} />
             <NavItem view="history" label={t('nav_history')} icon={History} />
           </div>
 
@@ -237,6 +270,46 @@ const App: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Anumati Multi-Asset Aggregation Strip */}
+                <button
+                  type="button"
+                  onClick={openAnumatiHub}
+                  className="w-full text-left flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-5 py-4 rounded-2xl bg-gradient-to-r from-teal-950/60 via-indigo-950/50 to-slate-900/70 border border-teal-500/25 hover:border-teal-400/45 transition-all group"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-teal-500/20 text-teal-300 shrink-0">
+                      <Link2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      {aggregatedAssetsSummary.count > 0 ? (
+                        <>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-white">
+                              Anumati Auto-Aggregation Active
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-400/30 font-semibold">
+                              {aggregatedAssetsSummary.count} holdings · {formatCompact(aggregatedAssetsSummary.total)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5 truncate">
+                            Aggregated across {aggregatedAssetsSummary.brokers.slice(0, 4).join(', ')}
+                            {aggregatedAssetsSummary.brokers.length > 4 ? ` +${aggregatedAssetsSummary.brokers.length - 4} more` : ''}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-sm font-bold text-white">{t('anumati_banner_title')}</div>
+                          <p className="text-xs text-slate-400 mt-0.5">{t('anumati_banner_desc')}</p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-500/20 group-hover:bg-teal-500/30 text-teal-200 text-xs font-semibold shrink-0 transition-colors">
+                    {aggregatedAssetsSummary.count > 0 ? 'Manage & Sync' : t('anumati_banner_cta')}
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </div>
+                </button>
+
                 {/* Runway & monthly expenses */}
                 <Runway data={state} onUpdate={updateState} onOpenLiquidAssets={() => openPortfolio('assets', true)} />
 
@@ -263,11 +336,11 @@ const App: React.FC = () => {
                           .slice(0, 5)
                           .map(asset => (
                             <div key={asset.id} className="flex justify-between items-center text-sm p-3 rounded-xl bg-white/5 hover:bg-white/10 transition-colors">
-                              <div className="flex items-center gap-3">
-                                <div className="w-2 h-2 rounded-full bg-emerald-400"></div>
-                                <span className="text-slate-300">{asset.name}</span>
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></div>
+                                <span className="text-slate-300 truncate">{asset.name}</span>
                               </div>
-                              <span className="font-mono text-white font-medium">{formatCurrency(asset.value)}</span>
+                              <span className="font-mono text-white font-medium shrink-0 ml-2">{formatCurrency(asset.value)}</span>
                             </div>
                           ))}
                         {state.assets.length === 0 && (
@@ -288,7 +361,23 @@ const App: React.FC = () => {
 
             {activeView === 'assets' && (
               <div className="animate-fade-in">
-                <AssetsLiabilities data={state} onUpdate={updateState} initialTab={portfolioTab} highlightLiquid={highlightLiquid} />
+                <AssetsLiabilities
+                  data={state}
+                  onUpdate={updateState}
+                  initialTab={portfolioTab}
+                  highlightLiquid={highlightLiquid}
+                  onOpenAnumatiHub={openAnumatiHub}
+                />
+              </div>
+            )}
+
+            {activeView === 'connections' && (
+              <div className="animate-fade-in">
+                <AnumatiHub
+                  data={state}
+                  onUpdate={updateState}
+                  onOpenPortfolio={() => openPortfolio('assets')}
+                />
               </div>
             )}
 
@@ -307,6 +396,7 @@ const App: React.FC = () => {
             {[
               { view: 'dashboard' as const, label: t('nav_dashboard'), icon: LayoutDashboard },
               { view: 'assets' as const, label: t('nav_assets'), icon: Wallet },
+              { view: 'connections' as const, label: t('nav_connections'), icon: Link2 },
               { view: 'history' as const, label: t('nav_history'), icon: History },
             ].map(({ view, label, icon: Icon }) => (
               <button
@@ -315,7 +405,7 @@ const App: React.FC = () => {
                   if (view === 'assets') openPortfolio('assets');
                   else setActiveView(view);
                 }}
-                className={`flex flex-col items-center gap-1 px-4 py-2 rounded-xl transition-all ${activeView === view
+                className={`flex flex-col items-center gap-1 px-3 py-2 rounded-xl transition-all ${activeView === view
                   ? 'text-indigo-400'
                   : 'text-slate-500 hover:text-slate-300'
                   }`}
