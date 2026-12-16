@@ -12,8 +12,12 @@ const en = {
     // ─── Navigation ─────────────────────────────────────────
     nav_dashboard: 'Dashboard',
     nav_assets: 'Assets & Liabilities',
+    nav_connections: 'Anumati Sync',
     nav_history: 'Time Machine',
     app_tagline: 'Track. Sync. Grow.',
+    anumati_banner_title: 'Auto-aggregate Indian Stocks, MFs, Bank & NPS via Anumati',
+    anumati_banner_desc: 'Connect CDSL/NSDL demats, CAMS/KFintech, banks & NPS or import real Zerodha/Groww/CAS statements.',
+    anumati_banner_cta: 'Connect Assets',
 
     // ─── Dashboard ──────────────────────────────────────────
     welcome: 'Welcome back 👋',
@@ -142,8 +146,12 @@ const hi: TranslationKeys = {
     // ─── Navigation ─────────────────────────────────────────
     nav_dashboard: 'डैशबोर्ड',
     nav_assets: 'संपत्ति और देनदारी',
+    nav_connections: 'अनुमति सिंक',
     nav_history: 'टाइम मशीन',
     app_tagline: 'ट्रैक करें। सिंक करें। बढ़ाएं।',
+    anumati_banner_title: 'अनुमति (Anumati) से शेयर, म्यूचुअल फंड, बैंक और NPS ऑटो-सिंक करें',
+    anumati_banner_desc: 'CDSL/NSDL डीमैट, CAMS/KFintech, बैंक और NPS जोड़ें या Zerodha/Groww/CAS इम्पोर्ट करें।',
+    anumati_banner_cta: 'एसेट्स जोड़ें',
 
     // ─── Dashboard ──────────────────────────────────────────
     welcome: 'वापसी पर स्वागत 👋',
@@ -271,8 +279,12 @@ const te: TranslationKeys = {
     // ─── Navigation ─────────────────────────────────────────
     nav_dashboard: 'డాష్‌బోర్డ్',
     nav_assets: 'ఆస్తులు & బాధ్యతలు',
+    nav_connections: 'అనుమతి సింక్',
     nav_history: 'టైమ్ మెషిన్',
     app_tagline: 'ట్రాక్. సింక్. పెంచు.',
+    anumati_banner_title: 'అనుమతి (Anumati) ద్వారా స్టాక్స్, MF, బ్యాంక్ & NPS ఆటో-సింక్',
+    anumati_banner_desc: 'CDSL/NSDL డీమ్యాట్, CAMS/KFintech, బ్యాంక్ & NPS కనెక్ట్ చేయండి లేదా Zerodha/Groww/CAS ఇంపోర్ట్ చేయండి.',
+    anumati_banner_cta: 'ఆస్తులు కనెక్ట్ చేయండి',
 
     // ─── Dashboard ──────────────────────────────────────────
     welcome: 'తిరిగి స్వాగతం 👋',

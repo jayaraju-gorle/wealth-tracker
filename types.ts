@@ -14,6 +14,89 @@ export const reclassifyAssetType = (type: string, name?: string): AssetType => {
   return type as AssetType;
 };
 
+export type AssetSourceType = 'MANUAL' | 'ANUMATI_AA' | 'CAS_IMPORT' | 'BROKER_CSV';
+
+/** Standard ReBIT / Sahamati Account Aggregator v2.0 Financial Information Types */
+export type RebitFIType =
+  | 'EQUITIES'
+  | 'MUTUAL_FUNDS'
+  | 'ETF'
+  | 'DEPOSIT'
+  | 'TERM_DEPOSIT'
+  | 'RECURRING_DEPOSIT'
+  | 'NPS'
+  | 'EPF'
+  | 'PPF'
+  | 'BONDS'
+  | 'GOVT_SECURITIES'
+  | 'SGB'
+  | 'INSURANCE_POLICIES';
+
+export type FIPCategory =
+  | 'DEPOSITORY'
+  | 'RTA_MF'
+  | 'BANK'
+  | 'PENSION'
+  | 'BONDS_GOVT'
+  | 'INSURANCE';
+
+export interface AssetAggregationMeta {
+  source: AssetSourceType;
+  aaProvider?: 'ANUMATI' | 'CUSTOM_AA';
+  fipId?: string;             // e.g. 'CDSL', 'NSDL', 'CAMS-RTA', 'HDFC-FIP'
+  fipName?: string;           // e.g. 'CDSL Demat', 'HDFC Bank'
+  brokerName?: string;        // e.g. 'Zerodha', 'Groww', 'ICICI Direct'
+  fiType?: RebitFIType;
+  isin?: string;              // e.g. 'INE002A01018'
+  symbol?: string;            // e.g. 'RELIANCE'
+  folioOrDemat?: string;      // Masked demat/folio/account number
+  consentId?: string;         // Linked Anumati consent ID
+  investedValue?: number;     // Cost basis for unrealized P&L
+  avgBuyPrice?: number;       // Average buy price per share/unit
+  lastSyncedAt?: number;      // Epoch ms
+  externalKey?: string;       // Deterministic key for idempotent re-sync upsert
+}
+
+export type AAConsentStatus = 'PENDING' | 'ACTIVE' | 'PAUSED' | 'REVOKED' | 'EXPIRED';
+
+export interface AALinkedAccount {
+  linkRefNumber: string;
+  fipId: string;
+  fipName: string;
+  fipCategory: FIPCategory;
+  brokerOrInstitution: string;
+  maskedAccNumber: string;
+  fiType: RebitFIType;
+  accType?: string;
+  holdingsCount?: number;
+  totalValue?: number;
+  lastSyncedAt?: number;
+}
+
+export interface AAConsentRecord {
+  id: string;
+  consentHandle: string;
+  aaHandle: string;           // e.g. '9876543210@anumati'
+  aaProvider: 'ANUMATI';
+  mode: 'SANDBOX' | 'LIVE_BACKEND';
+  status: AAConsentStatus;
+  fiTypes: RebitFIType[];
+  linkedAccounts: AALinkedAccount[];
+  createdAt: number;
+  expiresAt: number;
+  lastFetchedAt?: number;
+  fetchFrequency: 'ONE_TIME' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  purposeText: string;
+  syncedAssetCount: number;
+}
+
+export interface AABackendConfig {
+  mode: 'SANDBOX' | 'LIVE_BACKEND';
+  backendBaseUrl?: string;    // Pluggable FIU / Setu AA / Perfios Anumati proxy URL
+  fiuId?: string;             // FIU entity ID or Setu product instance ID
+  redirectUrl?: string;       // Return URL after Anumati webview approval
+}
+
 export interface Attachment {
   id: string;
   name: string;
@@ -47,6 +130,8 @@ export interface Asset {
   notes?: string;             // Free-form notes
   location?: string;           // Real estate: address or Google Maps link
   attachments?: Attachment[];   // Documents, images, links
+  // Account Aggregator (Anumati) / CAS / Broker aggregation metadata
+  aggregation?: AssetAggregationMeta;
 }
 
 export interface Liability {
@@ -96,6 +181,9 @@ export interface AppState {
   lastUpdated: number;
   themeColor: string;
   sharedGeminiKey?: string;
+  // Account Aggregator (Anumati) consents & backend config
+  aaConsents?: AAConsentRecord[];
+  aaConfig?: AABackendConfig;
 }
 
 export const INITIAL_STATE: AppState = {
@@ -110,5 +198,7 @@ export const INITIAL_STATE: AppState = {
     { id: '2', name: 'Home Down Payment', targetAmount: 5000000, color: '#3b82f6', trackingMode: 'net_worth' }
   ],
   lastUpdated: 0, // Set to 0 so cloud data (always > 0) will override initial empty state
-  themeColor: 'blue'
+  themeColor: 'blue',
+  aaConsents: [],
+  aaConfig: { mode: 'SANDBOX' },
 };
